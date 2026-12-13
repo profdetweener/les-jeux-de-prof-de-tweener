@@ -368,8 +368,16 @@ const els = {};
 // =============================================================================
 
 let currentView = "config";
+// Position de scroll de la vue de jeu, memorisee en la quittant et restauree
+// au mot suivant (ordinateur uniquement, cf. startNewWord).
+let savedGameScrollX = 0;
+let savedGameScrollY = 0;
 
 function showView(name) {
+  if (currentView === "in_game" && name !== "in_game") {
+    savedGameScrollX = window.scrollX;
+    savedGameScrollY = window.scrollY;
+  }
   currentView = name;
   // Le compte a rebours du mot suivant ne vit que sur la vue "between" :
   // retour aux options ou nouveau mot l'arretent.
@@ -1668,8 +1676,10 @@ function goBetween() {
   // Remet le scroll en haut a l'arrivee sur la vue between : evite le saut
   // de la banderole iOS apres une animation de revelation qui aurait pu
   // pousser le scroll vers le bas.
-  window.scrollTo(0, 0);
+  // (showView d'abord : il memorise le cadrage de la vue de jeu avant ce
+  // retour en haut.)
   showView("between");
+  window.scrollTo(0, 0);
   // Option "Automatique" : le mot suivant part seul apres le delai choisi.
   scheduleAutoNext(config.autoNextSec);
 }
@@ -1762,12 +1772,13 @@ async function startNewWord() {
     resetTypingBuffer();
     renderCurrentRow();
     updateStatus();
-    // Remet le scroll en haut : evite le saut visuel de la banderole iOS au
-    // demarrage d'un nouveau mot (la position de scroll de la fin du mot
-    // precedent ne doit pas se reporter).
-    window.scrollTo(0, 0);
     showView("in_game");
     updateAuthorPlacement();
+    // Mobile : remet le scroll en haut, evite le saut visuel de la banderole
+    // iOS au demarrage d'un nouveau mot. Ordinateur : on revient au cadrage
+    // de la partie precedente (le streamer zoome et cale grille + clavier a
+    // l'ecran, il ne doit pas avoir a recadrer a chaque mot).
+    window.scrollTo(isTouch ? 0 : savedGameScrollX, isTouch ? 0 : savedGameScrollY);
     // Demarre le chrono pour cette partie (et lance le timer live)
     startTimer();
     return true;
