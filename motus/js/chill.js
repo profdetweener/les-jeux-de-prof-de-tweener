@@ -58,6 +58,17 @@ const CHAT_KEY = "motus_chill_chat";          // "1" = avec le tchat
 const CHANNEL_KEY = "motus_channel";          // derniere chaine ecoutee
 const COOLDOWN_KEY = "motus_chat_cooldown";   // derniere pause choisie
 
+// Mot suivant automatique : delai (secondes) entre la fin d'un mot (trouve,
+// rate ou abandonne) et le tirage du suivant, sans clic du streamer.
+const MIN_AUTO_NEXT = 3;
+const MAX_AUTO_NEXT = 60;
+const DEFAULT_AUTO_NEXT = 10;
+// Si le tirage automatique echoue (serveur injoignable), on retente apres ce
+// delai au lieu de rester bloque sur la vue "between".
+const AUTO_NEXT_RETRY_SEC = 10;
+const AUTO_NEXT_KEY = "motus_chill_auto_next";             // "1" = automatique
+const AUTO_NEXT_DELAY_KEY = "motus_chill_auto_next_delay"; // dernier delai choisi
+
 // Delai entre 2 cases lors de l'animation de feedback (ms)
 const REVEAL_DELAY_MS = 400;
 // Delai apres la derniere case revelee avant de passer a la suite (ms)
@@ -221,7 +232,27 @@ const config = {
   chatOn: false,
   channel: DEFAULT_CHANNEL,
   cooldownSec: DEFAULT_COOLDOWN,
+  autoNext: false,
+  autoNextSec: DEFAULT_AUTO_NEXT,
 };
+
+/**
+ * Compte a rebours du mot suivant automatique (vue "between").
+ * On raisonne en timestamp (deadline) et non en nombre de ticks : si le
+ * navigateur ralentit les timers (onglet en arriere-plan), le mot suivant
+ * part au premier tick qui suit l'echeance, sans derive.
+ */
+const autoNext = {
+  deadline: 0,           // timestamp (ms) du tirage, 0 = pas de compte a rebours
+  totalMs: 0,            // duree totale du compte a rebours (barre de progression)
+  lastTick: 0,           // dernier tick, pour geler le compte pendant la definition
+  tickerId: null,
+  retry: false,          // vrai si on retente apres un tirage rate
+};
+
+// Vrai pendant un tirage : evite un double tirage si le compte a rebours
+// tombe au moment ou le streamer clique sur "Mot suivant".
+let drawing = false;
 
 /**
  * Etat du tchat Twitch (mode "avec le tchat"). Rien de tout ca n'est envoye
@@ -336,7 +367,13 @@ const els = {};
 // Vues : config / in-game / between
 // =============================================================================
 
+let currentView = "config";
+
 function showView(name) {
+  currentView = name;
+  // Le compte a rebours du mot suivant ne vit que sur la vue "between" :
+  // retour aux options ou nouveau mot l'arretent.
+  if (name !== "between") cancelAutoNext();
   const map = {
     config: "view-config",
     in_game: "view-in-game",
@@ -902,6 +939,10 @@ function chatRejectReason(word) {
 }
 
 function onChatMessage(m) {
+  // Un message du tchat reveille aussi le compte a rebours du mot suivant :
+  // si le navigateur a ralenti les timers (fenetre cachee derriere un jeu),
+  // l'activite du tchat suffit a relancer la partie a l'heure.
+  if (autoNext.deadline) autoNextTick();
   if (!chatListening()) return;
   const word = normalizeChatWord(m.text);
   if (!word) return;
@@ -1172,7 +1213,119 @@ function saveChatPrefs() {
       window.localStorage.setItem(CHANNEL_KEY, config.channel);
       window.localStorage.setItem(COOLDOWN_KEY, String(config.cooldownSec));
     }
+    window.localStorage.setItem(AUTO_NEXT_KEY, config.autoNext ? "1" : "0");
+    if (config.autoNext) {
+      window.localStorage.setItem(AUTO_NEXT_DELAY_KEY, String(config.autoNextSec));
+    }
   } catch {}
+}
+
+// =============================================================================
+// Mot suivant automatique
+// =============================================================================
+
+/** Bascule Au clic / Automatique dans la vue options. */
+function setAutoNextUI(on) {
+  config.autoNext = !!on;
+  if (els.autoNextSeg) {
+    els.autoNextSeg.querySelectorAll("button[data-auto]").forEach((b) => {
+      const active = (b.dataset.auto === "on") === config.autoNext;
+      b.classList.toggle("on", active);
+      b.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+  }
+  if (els.autoNextOptions) els.autoNextOptions.hidden = !config.autoNext;
+}
+
+/** Recharge le dernier reglage d'enchainement (par appareil, localStorage). */
+function loadAutoNextPrefs() {
+  try {
+    const on = window.localStorage.getItem(AUTO_NEXT_KEY) === "1";
+    const d = parseInt(window.localStorage.getItem(AUTO_NEXT_DELAY_KEY) || "", 10);
+    if (Number.isFinite(d) && els.autoNextDelayInput) els.autoNextDelayInput.value = String(d);
+    setAutoNextUI(on);
+  } catch {
+    setAutoNextUI(false);
+  }
+}
+
+function isDefinitionOpen() {
+  return !!els.definitionOverlay && els.definitionOverlay.style.display !== "none";
+}
+
+/**
+ * Lance le compte a rebours vers le mot suivant (appele a l'arrivee sur la
+ * vue "between", et apres un tirage rate pour retenter).
+ */
+function scheduleAutoNext(seconds, retry = false) {
+  cancelAutoNext();
+  if (!config.autoNext) return;
+  const now = Date.now();
+  autoNext.totalMs = seconds * 1000;
+  autoNext.deadline = now + autoNext.totalMs;
+  autoNext.lastTick = now;
+  autoNext.retry = retry;
+  autoNext.tickerId = setInterval(autoNextTick, 250);
+  renderAutoNext();
+}
+
+/** Arrete le compte a rebours en cours (clic, retour aux options, nouveau mot). */
+function cancelAutoNext() {
+  if (autoNext.tickerId !== null) {
+    clearInterval(autoNext.tickerId);
+    autoNext.tickerId = null;
+  }
+  autoNext.deadline = 0;
+  autoNext.retry = false;
+  renderAutoNext();
+}
+
+function autoNextTick() {
+  if (!autoNext.deadline) return;
+  const now = Date.now();
+  // Definition ouverte : le compte a rebours est gele, on ne coupe pas la
+  // lecture du streamer. Il repart d'ou il en etait a la fermeture.
+  if (isDefinitionOpen()) autoNext.deadline += now - autoNext.lastTick;
+  autoNext.lastTick = now;
+  if (now >= autoNext.deadline) {
+    cancelAutoNext();
+    autoStartNextWord();
+    return;
+  }
+  renderAutoNext();
+}
+
+async function autoStartNextWord() {
+  // Securite : on ne tire que depuis la vue "between" (le streamer a pu
+  // revenir aux options entre-temps).
+  if (currentView !== "between") return;
+  const ok = await startNewWord();
+  if (!ok && currentView === "between") {
+    showToast(
+      `Tirage du mot suivant impossible, nouvel essai dans ${AUTO_NEXT_RETRY_SEC} s.`,
+      { type: "error" }
+    );
+    scheduleAutoNext(AUTO_NEXT_RETRY_SEC, true);
+  }
+}
+
+/** Affiche le compte a rebours (texte + barre) dans la vue "between". */
+function renderAutoNext() {
+  if (!els.betweenAuto) return;
+  const active = autoNext.deadline > 0;
+  els.betweenAuto.hidden = !active;
+  if (!active) return;
+  const remaining = Math.max(0, autoNext.deadline - Date.now());
+  const s = Math.ceil(remaining / 1000);
+  let text;
+  if (isDefinitionOpen()) text = `Mot suivant en attente (définition ouverte)`;
+  else if (autoNext.retry) text = `Serveur injoignable, nouvel essai dans ${s} s`;
+  else text = `Mot suivant dans ${s} s`;
+  if (els.betweenAutoText) els.betweenAutoText.textContent = text;
+  if (els.betweenAutoFill) {
+    const fill = autoNext.totalMs > 0 ? remaining / autoNext.totalMs : 0;
+    els.betweenAutoFill.style.transform = `scaleX(${fill})`;
+  }
 }
 
 // =============================================================================
@@ -1517,6 +1670,8 @@ function goBetween() {
   // pousser le scroll vers le bas.
   window.scrollTo(0, 0);
   showView("between");
+  // Option "Automatique" : le mot suivant part seul apres le delai choisi.
+  scheduleAutoNext(config.autoNextSec);
 }
 
 /**
@@ -1544,7 +1699,14 @@ async function handleGiveUp() {
   goBetween();
 }
 
+/**
+ * Tire un nouveau mot et affiche la grille. Renvoie true si le tirage a
+ * reussi, false sinon (serveur injoignable, tirage deja en cours).
+ */
 async function startNewWord() {
+  if (drawing) return false;
+  drawing = true;
+  cancelAutoNext();
   // Reset etat du round. Statut "idle" pendant le tirage : le tchat ne doit
   // rien soumettre tant que la nouvelle grille n'est pas prete.
   game.attempts = [];
@@ -1608,9 +1770,12 @@ async function startNewWord() {
     updateAuthorPlacement();
     // Demarre le chrono pour cette partie (et lance le timer live)
     startTimer();
+    return true;
   } catch (err) {
     showError(err.message || "Impossible de tirer un mot.");
+    return false;
   } finally {
+    drawing = false;
     els.startBtn.disabled = false;
     els.startBtn.textContent = previousLabel;
   }
@@ -1643,6 +1808,12 @@ function readConfigFromInputs() {
     }
     config.channel = ch;
     els.channelInput.value = ch;
+  }
+
+  // Delai du mot suivant automatique : lu seulement si l'option est active.
+  if (config.autoNext) {
+    config.autoNextSec = clampInt(els.autoNextDelayInput.value, MIN_AUTO_NEXT, MAX_AUTO_NEXT, DEFAULT_AUTO_NEXT);
+    els.autoNextDelayInput.value = String(config.autoNextSec);
   }
   return null;
 }
@@ -1712,6 +1883,15 @@ function bindElements() {
   els.chatPauseBtn = $("chat-pause-btn");
   els.chatProgressFill = $("chat-progress-fill");
   els.chatLast = $("chat-last");
+
+  // Mot suivant automatique (options + compte a rebours de la vue between)
+  els.autoNextSeg = $("auto-next-seg");
+  els.autoNextOptions = $("auto-next-options");
+  els.autoNextDelayInput = $("auto-next-delay-input");
+  els.betweenAuto = $("between-auto");
+  els.betweenAutoText = $("between-auto-text");
+  els.betweenAutoStop = $("between-auto-stop");
+  els.betweenAutoFill = $("between-auto-fill");
 }
 
 async function init() {
@@ -1729,6 +1909,24 @@ async function init() {
 
   // Options tchat : reglages precedents + bascule Sans / Avec le tchat.
   loadChatPrefs();
+  // Enchainement des mots : reglage precedent + bascule Au clic / Automatique.
+  loadAutoNextPrefs();
+  if (els.autoNextSeg) {
+    els.autoNextSeg.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-auto]");
+      if (btn) setAutoNextUI(btn.dataset.auto === "on");
+    });
+  }
+  // "Rester sur ce mot" : arrete le compte a rebours pour ce mot seulement,
+  // le bouton "Mot suivant" reprend la main. L'option reste active.
+  if (els.betweenAutoStop) {
+    els.betweenAutoStop.addEventListener("click", () => cancelAutoNext());
+  }
+  // Retour sur l'onglet : rattrape un compte a rebours echu pendant que le
+  // navigateur ralentissait les timers.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && autoNext.deadline) autoNextTick();
+  });
   // Place des pseudos (a droite ou sur le coin) selon la largeur dispo.
   window.addEventListener("resize", updateAuthorPlacement);
   if (els.chatModeSeg) {

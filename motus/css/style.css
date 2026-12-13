@@ -427,6 +427,43 @@ input:focus { outline: none; border-color: var(--bleu-accent); background: var(-
 }
 .between-actions { display: flex; flex-direction: column; gap: 10px; }
 
+/* Mot suivant automatique (mode chill) : compte a rebours + bouton pour
+   rester sur le mot, au-dessus des actions. Memes couleurs que la barre du
+   tchat. */
+.between-auto {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+  gap: 4px 12px;
+  background: var(--beige);
+  border-radius: var(--rayon-sm);
+  padding: 8px 10px 6px;
+  margin-bottom: 14px;
+}
+.between-auto[hidden] { display: none; }
+.between-auto-text {
+  font-size: 14px; font-weight: 600; color: var(--bleu-nuit);
+  font-variant-numeric: tabular-nums;
+}
+.between-auto-stop {
+  background: transparent;
+  border: 1px solid var(--gris-clair);
+  border-radius: var(--rayon-sm);
+  color: var(--gris-texte);
+  padding: 3px 8px; font-family: inherit; font-size: 12px;
+  cursor: pointer;
+}
+.between-auto-stop:hover { background: var(--blanc); color: var(--bleu-nuit); }
+.between-auto-progress {
+  flex-basis: 100%;
+  height: 3px;
+  background: var(--gris-clair); border-radius: 2px; overflow: hidden;
+}
+.between-auto-progress span {
+  display: block; height: 100%;
+  background: var(--bleu-accent);
+  transform: scaleX(0); transform-origin: left center;
+  transition: transform 0.25s linear;
+}
+
 /* --- Toasts (reprend petitbac) --- */
 .toast-container {
   position: fixed;

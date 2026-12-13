@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#1a2540">
   <title>Sésame chill, Partie en cours</title>
-  <link rel="stylesheet" href="css/style.css?v=35">
+  <link rel="stylesheet" href="css/style.css?v=36">
   <script>
     // Applique le theme avant le premier rendu pour eviter le flash clair.
     (function(){try{var t=localStorage.getItem('pdt-theme');if(t!=='light'&&t!=='dark'){t=(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';}document.documentElement.setAttribute('data-theme',t);}catch(e){}})();
@@ -72,6 +72,24 @@
           Ensuite, le tchat attend la fin de la pause avant qu'un nouveau mot soit pris :
           les messages envoyés pendant la pause sont ignorés. Tu peux toujours taper toi-même.
         </p>
+      </div>
+
+      <!-- Enchainement des mots : au clic sur "Mot suivant", ou automatique
+           apres un delai (utile avec le tchat : la partie tourne seule). -->
+      <div class="form-group">
+        <span class="label-like" id="auto-next-label">Mot suivant</span>
+        <div class="chat-mode-seg" id="auto-next-seg" role="group" aria-labelledby="auto-next-label">
+          <button type="button" data-auto="off" class="on" aria-pressed="true">Au clic</button>
+          <button type="button" data-auto="on" aria-pressed="false">⏭ Automatique</button>
+        </div>
+      </div>
+
+      <div id="auto-next-options" hidden>
+        <div class="form-group">
+          <label for="auto-next-delay-input">Délai avant le mot suivant</label>
+          <input type="number" id="auto-next-delay-input" value="10" min="3" max="60" step="1">
+          <p class="info-line">en secondes, de 3 à 60 : le temps de voir le mot trouvé (ou raté)</p>
+        </div>
       </div>
 
       <button class="btn btn-primary btn-block" id="start-btn">
@@ -217,6 +235,12 @@
           Voir la définition
         </button>
       </div>
+      <!-- Compte a rebours du mot suivant automatique (option "Automatique"). -->
+      <div class="between-auto" id="between-auto" hidden>
+        <span class="between-auto-text" id="between-auto-text"></span>
+        <button type="button" class="between-auto-stop" id="between-auto-stop">Rester sur ce mot</button>
+        <div class="between-auto-progress" aria-hidden="true"><span id="between-auto-fill"></span></div>
+      </div>
       <div class="between-actions">
         <button class="btn btn-primary btn-block" id="next-word-btn">Mot suivant</button>
         <button class="btn btn-secondary btn-block" id="back-to-config-btn">Changer les options</button>
@@ -237,7 +261,7 @@
     <a href="https://buymeacoffee.com/profdetweener" target="_blank" rel="noopener">☕ Soutenir</a>
   </footer>
 
-  <script type="module" src="js/chill.js?v=24"></script>
+  <script type="module" src="js/chill.js?v=25"></script>
   <script type="module" src="../shared/js/theme.js?v=2"></script>
 </body>
 </html>
